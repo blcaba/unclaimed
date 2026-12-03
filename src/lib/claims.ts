@@ -1,6 +1,5 @@
 import { sql } from "./db";
 
-export const CLAIM_MS = 10_000;
 export const DEFAULT_HOLDER = "Carlos";
 const MAX_NAME_LEN = 32;
 
@@ -52,6 +51,10 @@ export function sanitizeName(raw: unknown): string {
   return cleaned.length > 0 ? cleaned : DEFAULT_HOLDER;
 }
 
+function namesMatch(a: string, b: string): boolean {
+  return a.localeCompare(b, undefined, { sensitivity: "accent" }) === 0;
+}
+
 async function readState(): Promise<ClaimRow> {
   const rows = await sql<ClaimRow>(
     `select holder_name, claimed_at, expires_at, is_permanent
@@ -67,25 +70,20 @@ async function readState(): Promise<ClaimRow> {
   );
 }
 
-async function recordHold(row: ClaimRow, endedAtMs: number): Promise<void> {
+async function recordHold(
+  row: ClaimRow,
+  endedAtMs: number,
+  { permanent }: { permanent: boolean },
+): Promise<void> {
   const claimedMs = toMs(row.claimed_at);
   if (!row.holder_name || claimedMs == null) return;
-  const holdMs = Math.max(1, Math.min(CLAIM_MS, endedAtMs - claimedMs));
+  const raw = Math.max(1, endedAtMs - claimedMs);
+  // Cap historical timed holds; forever reigns keep full elapsed time.
+  const holdMs = permanent ? raw : Math.min(10_000, raw);
   await sql(
     `insert into holds (holder_name, hold_ms, claimed_at, ended_at)
      values ($1, $2, $3::timestamptz, to_timestamp($4 / 1000.0))`,
     [row.holder_name, holdMs, toIso(row.claimed_at), endedAtMs],
-  );
-}
-
-async function clearClaim(): Promise<void> {
-  await sql(
-    `update claim_state
-     set holder_name = null,
-         claimed_at = null,
-         expires_at = null,
-         is_permanent = false
-     where id = 1`,
   );
 }
 
@@ -119,7 +117,7 @@ function snapshotFromRow(row: ClaimRow, now: number): ClaimSnapshot | null {
   return null;
 }
 
-/** Finalize expired (non-permanent) claims into the leaderboard, then return live snapshot. */
+/** Finalize expired timed claims; permanent claims stay until stolen. */
 export async function getSnapshot(now = Date.now()): Promise<ClaimSnapshot> {
   const row = await readState();
 
@@ -138,8 +136,15 @@ export async function getSnapshot(now = Date.now()): Promise<ClaimSnapshot> {
 
   const expiresMs = toMs(row.expires_at);
   if (row.holder_name && expiresMs != null && expiresMs <= now) {
-    await recordHold(row, expiresMs);
-    await clearClaim();
+    await recordHold(row, expiresMs, { permanent: false });
+    await sql(
+      `update claim_state
+       set holder_name = null,
+           claimed_at = null,
+           expires_at = null,
+           is_permanent = false
+       where id = 1`,
+    );
     return {
       status: "unclaimed",
       holder: null,
@@ -165,28 +170,36 @@ export async function getSnapshot(now = Date.now()): Promise<ClaimSnapshot> {
 
 /**
  * Claim absolute nothing forever under a name.
- * First successful claim locks the void globally; later claims fail.
+ * If someone else already owns it forever, this steals the void:
+ * previous reign is written to holds, new owner becomes permanent.
  */
 export async function claimNothing(
   rawName: unknown,
   now = Date.now(),
 ): Promise<
-  | { ok: true; snapshot: ClaimSnapshot }
+  | { ok: true; snapshot: ClaimSnapshot; stoleFrom: string | null }
   | { ok: false; reason: string; snapshot: ClaimSnapshot }
 > {
   const name = sanitizeName(rawName);
-  const current = await getSnapshot(now);
-  if (current.status === "claimed") {
+  // Expire any timed hold first, then read the live row for CAS.
+  await getSnapshot(now);
+  const row = await readState();
+
+  if (
+    row.holder_name &&
+    row.is_permanent &&
+    namesMatch(row.holder_name, name)
+  ) {
+    const snapshot = snapshotFromRow(row, now)!;
     return {
       ok: false,
-      reason: current.permanent ? "forever_claimed" : "already_claimed",
-      snapshot: current,
+      reason: "already_yours",
+      snapshot,
     };
   }
 
   const claimedAt = new Date(now).toISOString();
-
-  // Optimistic exclusive forever claim: only succeed if still free / expired temporary.
+  const prevClaimedAt = toIso(row.claimed_at);
   const updated = await sql<ClaimRow>(
     `update claim_state
      set holder_name = $1,
@@ -194,27 +207,30 @@ export async function claimNothing(
          expires_at = null,
          is_permanent = true
      where id = 1
-       and is_permanent = false
        and (
-         holder_name is null
-         or expires_at is null
-         or expires_at <= to_timestamp($3 / 1000.0)
+         (holder_name is null and claimed_at is null)
+         or ($3::timestamptz is null and claimed_at is null)
+         or claimed_at is not distinct from $3::timestamptz
        )
      returning holder_name, claimed_at, expires_at, is_permanent`,
-    [name, claimedAt, now],
+    [name, claimedAt, prevClaimedAt],
   );
 
   if (updated.length === 0) {
     const snapshot = await getSnapshot(now);
-    return {
-      ok: false,
-      reason: snapshot.permanent ? "forever_claimed" : "already_claimed",
-      snapshot,
-    };
+    return { ok: false, reason: "claim_conflict", snapshot };
+  }
+
+  if (row.holder_name) {
+    await recordHold(row, now, { permanent: Boolean(row.is_permanent) });
   }
 
   return {
     ok: true,
+    stoleFrom:
+      row.holder_name && !namesMatch(row.holder_name, name)
+        ? row.holder_name
+        : null,
     snapshot: {
       status: "claimed",
       holder: name,
@@ -274,7 +290,7 @@ export async function getLeaderboard(limit = 12): Promise<LeaderboardEntry[]> {
       forever: true,
     };
     const rest = historical.filter(
-      (entry) => entry.name.toLowerCase() !== snapshot.holder!.toLowerCase(),
+      (entry) => !namesMatch(entry.name, snapshot.holder!),
     );
     return [foreverEntry, ...rest].slice(0, safeLimit);
   }

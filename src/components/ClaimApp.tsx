@@ -25,6 +25,7 @@ type ApiPayload = {
   leaderboard: LeaderboardEntry[];
   ok?: boolean;
   reason?: string;
+  stoleFrom?: string | null;
 };
 
 function formatHold(ms: number): string {
@@ -57,8 +58,10 @@ export default function ClaimApp() {
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [name, setName] = useState("Carlos");
   const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [now, setNow] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [statusKey, setStatusKey] = useState(0);
 
   useEffect(() => {
@@ -74,6 +77,7 @@ export default function ClaimApp() {
         setSnapshot(data.snapshot);
         setLeaderboard(data.leaderboard);
         setStatusKey((k) => k + 1);
+        setLoaded(true);
       } catch {
         /* local preview may briefly fail during HMR */
       }
@@ -95,9 +99,10 @@ export default function ClaimApp() {
   }, [snapshot.status, snapshot.permanent, snapshot.claimedAt]);
 
   async function onClaim() {
-    if (busy || snapshot.status === "claimed") return;
+    if (busy) return;
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       const res = await fetch("/api/claim", {
         method: "POST",
@@ -108,17 +113,16 @@ export default function ClaimApp() {
       setSnapshot(data.snapshot);
       setLeaderboard(data.leaderboard);
       setStatusKey((k) => k + 1);
-      if (
-        !data.ok &&
-        (data.reason === "already_claimed" || data.reason === "forever_claimed")
-      ) {
-        setError(
-          data.snapshot.permanent
-            ? `${data.snapshot.holder ?? "Någon"} äger redan ingenting — för alltid.`
-            : "Någon annan äger redan ingenting.",
-        );
+      setLoaded(true);
+
+      if (!data.ok && data.reason === "already_yours") {
+        setError("Du äger redan tomheten.");
       } else if (!data.ok && data.reason === "rate_limited") {
         setError("För många försök. Vänta lite.");
+      } else if (!data.ok) {
+        setError("Kunde inte claima just nu.");
+      } else if (data.stoleFrom) {
+        setNotice(`Du stal tomheten från ${data.stoleFrom}.`);
       }
     } catch {
       setError("Kunde inte claima just nu.");
@@ -129,11 +133,13 @@ export default function ClaimApp() {
 
   const claimed = snapshot.status === "claimed";
   const forever = claimed && snapshot.permanent;
-  const holderLabel = claimed
-    ? forever
-      ? `Claimed forever by ${snapshot.holder ?? "Carlos"}`
-      : `Claimed by ${snapshot.holder ?? "Carlos"}`
-    : "Unclaimed";
+  const holderLabel = !loaded
+    ? "…"
+    : claimed
+      ? forever
+        ? `Claimed forever by ${snapshot.holder ?? "Carlos"}`
+        : `Claimed by ${snapshot.holder ?? "Carlos"}`
+      : "Unclaimed";
 
   return (
     <main className="void-stage">
@@ -161,20 +167,16 @@ export default function ClaimApp() {
 
           {forever ? (
             <p className="mt-6 max-w-md text-sm leading-relaxed text-[var(--ash)]">
-              Tomheten har en ägare.{" "}
+              {snapshot.holder} har ägt absolut ingenting i{" "}
               <span className="text-[var(--bone)]">
                 {foreverSince(snapshot.claimedAt, now)}
-              </span>{" "}
-              av absolut ingenting — och det tar aldrig slut.
-            </p>
-          ) : claimed ? (
-            <p className="mt-5 max-w-md text-sm leading-relaxed text-[var(--ash)]">
-              Någon håller tomheten just nu.
+              </span>
+              . Skriv ditt namn och CLAIM för att stjäla tomheten — för alltid.
             </p>
           ) : (
             <p className="mt-5 max-w-md text-sm leading-relaxed text-[var(--ash)]">
-              Skriv ditt namn. Tryck CLAIM. Äg tomheten — för alltid. En ägare.
-              Globalt. Ingen retur.
+              Skriv ditt namn. Tryck CLAIM. Äg tomheten — för alltid. Tills
+              någon annan stjäl den.
             </p>
           )}
 
@@ -187,7 +189,7 @@ export default function ClaimApp() {
               value={name}
               onChange={(e) => setName(e.target.value)}
               maxLength={32}
-              disabled={claimed || busy}
+              disabled={busy}
               className="w-full border border-[var(--line)] bg-transparent px-4 py-3 text-center text-sm tracking-wide text-[var(--bone)] outline-none transition placeholder:text-[var(--ash)] focus:border-[var(--signal-dim)] disabled:opacity-40"
               placeholder="Carlos"
               autoComplete="nickname"
@@ -196,12 +198,17 @@ export default function ClaimApp() {
             <button
               type="button"
               onClick={() => void onClaim()}
-              disabled={claimed || busy}
+              disabled={busy || !loaded}
               className={`claim-pulse w-full border border-[var(--signal)] bg-[var(--signal)] px-8 py-5 font-[family-name:var(--font-syne)] text-2xl font-bold tracking-[0.18em] text-[var(--void)] transition enabled:hover:brightness-110 enabled:active:scale-[0.98] disabled:cursor-not-allowed disabled:border-[var(--line)] disabled:bg-transparent disabled:text-[var(--ash)] disabled:shadow-none disabled:opacity-60`}
             >
-              CLAIM
+              {forever ? "STEAL" : "CLAIM"}
             </button>
 
+            {notice ? (
+              <p className="text-xs text-[var(--signal)]" role="status">
+                {notice}
+              </p>
+            ) : null}
             {error ? (
               <p className="text-xs text-[var(--signal)]" role="status">
                 {error}
@@ -217,7 +224,7 @@ export default function ClaimApp() {
                 Längst i tomheten
               </h2>
               <p className="mt-1 text-xs text-[var(--ash)]">
-                Forever-ägaren först — sedan historiska void-timmar.
+                Nuvarande forever-ägare först — sedan tidigare regeringsperioder.
               </p>
             </div>
             <span className="hidden text-[10px] uppercase tracking-[0.25em] text-[var(--ash)] sm:inline">
@@ -255,7 +262,9 @@ export default function ClaimApp() {
                     </p>
                   </div>
                   <span className="tabular-nums text-[var(--signal)]">
-                    {entry.forever ? "∞" : formatHold(entry.totalHoldMs)}
+                    {entry.forever
+                      ? formatHold(entry.totalHoldMs)
+                      : formatHold(entry.totalHoldMs)}
                   </span>
                 </li>
               ))}

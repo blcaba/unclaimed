@@ -32,6 +32,7 @@ export async function POST(request: NextRequest) {
   const leaderboard = await getLeaderboard();
 
   if (!result.ok) {
+    const status = result.reason === "rate_limited" ? 429 : 409;
     return NextResponse.json(
       {
         ok: false,
@@ -39,12 +40,13 @@ export async function POST(request: NextRequest) {
         snapshot: result.snapshot,
         leaderboard,
       },
-      { status: 409 },
+      { status },
     );
   }
 
   return NextResponse.json({
     ok: true,
+    stoleFrom: result.stoleFrom,
     snapshot: result.snapshot,
     leaderboard,
   });

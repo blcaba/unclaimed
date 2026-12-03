@@ -17,7 +17,7 @@ const jetbrains = JetBrains_Mono({
 export const metadata: Metadata = {
   title: "unclaimed — äg absolut ingenting",
   description:
-    "CLAIM the void for ten seconds. A global leaderboard of people who owned nothing.",
+    "CLAIM absolute nothing forever — until someone steals it. A global void-ownership leaderboard.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
