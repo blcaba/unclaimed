@@ -8,7 +8,7 @@ function ClaimFallback() {
         <h1 className="font-[family-name:var(--font-syne)] text-[clamp(3.4rem,14vw,7.5rem)] font-extrabold leading-[0.85] tracking-[-0.04em] text-[var(--bone)]">
           unclaimed
         </h1>
-        <p className="mt-8 text-[var(--ash)]">Laddar tomheten…</p>
+        <p className="mt-8 text-[var(--ash)]">Loading the void…</p>
       </div>
     </main>
   );

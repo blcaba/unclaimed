@@ -15,7 +15,7 @@ const jetbrains = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "unclaimed — äg absolut ingenting",
+  title: "unclaimed — own absolute nothing",
   description:
     "CLAIM absolute nothing forever — until someone steals it. A global void-ownership leaderboard.",
 };
@@ -23,7 +23,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
-      lang="sv"
+      lang="en"
       className={`${syne.variable} ${jetbrains.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">{children}</body>

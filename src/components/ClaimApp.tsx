@@ -42,7 +42,7 @@ function formatHold(ms: number): string {
 }
 
 function foreverSince(claimedAt: string | null, now: number): string {
-  if (!claimedAt || now <= 0) return "för alltid";
+  if (!claimedAt || now <= 0) return "forever";
   return formatHold(Math.max(0, now - new Date(claimedAt).getTime()));
 }
 
@@ -118,18 +118,18 @@ export default function ClaimApp() {
       setLoaded(true);
 
       if (!data.ok && data.reason === "name_required") {
-        setError("Skriv ett namn först.");
+        setError("Enter a name first.");
       } else if (!data.ok && data.reason === "already_yours") {
-        setError("Du äger redan tomheten.");
+        setError("You already own the void.");
       } else if (!data.ok && data.reason === "rate_limited") {
-        setError("För många försök. Vänta lite.");
+        setError("Too many tries. Wait a moment.");
       } else if (!data.ok) {
-        setError("Kunde inte claima just nu.");
+        setError("Could not claim right now.");
       } else if (data.stoleFrom) {
-        setNotice(`Du stal tomheten från ${data.stoleFrom}.`);
+        setNotice(`You stole the void from ${data.stoleFrom}.`);
       }
     } catch {
-      setError("Kunde inte claima just nu.");
+      setError("Could not claim right now.");
     } finally {
       setBusy(false);
     }
@@ -150,7 +150,7 @@ export default function ClaimApp() {
       <div className="void-content mx-auto flex min-h-dvh w-full max-w-3xl flex-col px-6 pb-16 pt-10 sm:px-10">
         <header className="mb-auto">
           <p className="font-[family-name:var(--font-jetbrains)] text-[11px] uppercase tracking-[0.35em] text-[var(--ash)]">
-            äg absolut ingenting
+            own absolute nothing
           </p>
         </header>
 
@@ -171,22 +171,22 @@ export default function ClaimApp() {
 
           {forever ? (
             <p className="mt-6 max-w-md text-sm leading-relaxed text-[var(--ash)]">
-              {snapshot.holder} har ägt absolut ingenting i{" "}
+              {snapshot.holder} has owned absolute nothing for{" "}
               <span className="text-[var(--bone)]">
                 {foreverSince(snapshot.claimedAt, now)}
               </span>
-              . Skriv ditt namn och CLAIM för att stjäla tomheten — för alltid.
+              . Enter your name and CLAIM to steal the void — forever.
             </p>
           ) : (
             <p className="mt-5 max-w-md text-sm leading-relaxed text-[var(--ash)]">
-              Skriv ditt namn. Tryck CLAIM. Äg tomheten — för alltid. Tills
-              någon annan stjäl den.
+              Enter your name. Press CLAIM. Own the void — forever. Until
+              someone else steals it.
             </p>
           )}
 
           <div className="mt-12 flex w-full max-w-sm flex-col items-center gap-4">
             <label className="sr-only" htmlFor="claimer-name">
-              Namn
+              Name
             </label>
             <input
               id="claimer-name"
@@ -195,7 +195,7 @@ export default function ClaimApp() {
               maxLength={32}
               disabled={busy}
               className="w-full border border-[var(--line)] bg-transparent px-4 py-3 text-center text-sm tracking-wide text-[var(--bone)] outline-none transition placeholder:text-[var(--ash)] focus:border-[var(--signal-dim)] disabled:opacity-40"
-              placeholder="ditt namn"
+              placeholder="your name"
               autoComplete="nickname"
             />
 
@@ -225,10 +225,10 @@ export default function ClaimApp() {
           <div className="mb-6 flex items-end justify-between gap-4">
             <div>
               <h2 className="font-[family-name:var(--font-syne)] text-xl font-bold tracking-[-0.02em] text-[var(--bone)]">
-                Längst i tomheten
+                Longest in the void
               </h2>
               <p className="mt-1 text-xs text-[var(--ash)]">
-                Nuvarande forever-ägare först — sedan tidigare regeringsperioder.
+                Current forever owner first — then past reigns.
               </p>
             </div>
             <span className="hidden text-[10px] uppercase tracking-[0.25em] text-[var(--ash)] sm:inline">
@@ -238,7 +238,7 @@ export default function ClaimApp() {
 
           {leaderboard.length === 0 ? (
             <p className="text-sm text-[var(--ash)]">
-              Ingen har claimat ännu. Tomheten väntar.
+              No one has claimed yet. The void waits.
             </p>
           ) : (
             <ol className="space-y-0">
@@ -261,8 +261,8 @@ export default function ClaimApp() {
                     </p>
                     <p className="mt-0.5 text-[11px] text-[var(--ash)]">
                       {entry.forever
-                        ? "äger absolut ingenting"
-                        : `${entry.claims} claim${entry.claims === 1 ? "" : "s"} · bäst ${formatHold(entry.bestHoldMs)}`}
+                        ? "owns absolute nothing"
+                        : `${entry.claims} claim${entry.claims === 1 ? "" : "s"} · best ${formatHold(entry.bestHoldMs)}`}
                     </p>
                   </div>
                   <span className="tabular-nums text-[var(--signal)]">
