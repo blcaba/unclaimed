@@ -1,6 +1,5 @@
 import { sql } from "./db";
 
-export const DEFAULT_HOLDER = "Carlos";
 const MAX_NAME_LEN = 32;
 
 type ClaimRow = {
@@ -40,15 +39,16 @@ function toMs(value: string | Date | null | undefined): number | null {
   return iso ? new Date(iso).getTime() : null;
 }
 
-export function sanitizeName(raw: unknown): string {
-  if (typeof raw !== "string") return DEFAULT_HOLDER;
+/** Clean a claim name. Returns null when empty / invalid — callers must require a name. */
+export function sanitizeName(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
   const cleaned = raw
     .normalize("NFKC")
     .replace(/[^\p{L}\p{N} .'-]/gu, "")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, MAX_NAME_LEN);
-  return cleaned.length > 0 ? cleaned : DEFAULT_HOLDER;
+  return cleaned.length > 0 ? cleaned : null;
 }
 
 function namesMatch(a: string, b: string): boolean {
@@ -181,6 +181,14 @@ export async function claimNothing(
   | { ok: false; reason: string; snapshot: ClaimSnapshot }
 > {
   const name = sanitizeName(rawName);
+  if (!name) {
+    return {
+      ok: false,
+      reason: "name_required",
+      snapshot: await getSnapshot(now),
+    };
+  }
+
   // Expire any timed hold first, then read the live row for CAS.
   await getSnapshot(now);
   const row = await readState();

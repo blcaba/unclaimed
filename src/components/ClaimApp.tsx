@@ -56,7 +56,7 @@ export default function ClaimApp() {
     permanent: false,
   });
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
-  const [name, setName] = useState("Carlos");
+  const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [now, setNow] = useState(0);
@@ -98,8 +98,10 @@ export default function ClaimApp() {
     return () => clearInterval(id);
   }, [snapshot.status, snapshot.permanent, snapshot.claimedAt]);
 
+  const nameReady = name.trim().length > 0;
+
   async function onClaim() {
-    if (busy) return;
+    if (busy || !nameReady) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -115,7 +117,9 @@ export default function ClaimApp() {
       setStatusKey((k) => k + 1);
       setLoaded(true);
 
-      if (!data.ok && data.reason === "already_yours") {
+      if (!data.ok && data.reason === "name_required") {
+        setError("Skriv ett namn först.");
+      } else if (!data.ok && data.reason === "already_yours") {
         setError("Du äger redan tomheten.");
       } else if (!data.ok && data.reason === "rate_limited") {
         setError("För många försök. Vänta lite.");
@@ -137,8 +141,8 @@ export default function ClaimApp() {
     ? "…"
     : claimed
       ? forever
-        ? `Claimed forever by ${snapshot.holder ?? "Carlos"}`
-        : `Claimed by ${snapshot.holder ?? "Carlos"}`
+        ? `Claimed forever by ${snapshot.holder ?? "someone"}`
+        : `Claimed by ${snapshot.holder ?? "someone"}`
       : "Unclaimed";
 
   return (
@@ -191,17 +195,17 @@ export default function ClaimApp() {
               maxLength={32}
               disabled={busy}
               className="w-full border border-[var(--line)] bg-transparent px-4 py-3 text-center text-sm tracking-wide text-[var(--bone)] outline-none transition placeholder:text-[var(--ash)] focus:border-[var(--signal-dim)] disabled:opacity-40"
-              placeholder="Carlos"
+              placeholder="ditt namn"
               autoComplete="nickname"
             />
 
             <button
               type="button"
               onClick={() => void onClaim()}
-              disabled={busy || !loaded}
+              disabled={busy || !loaded || !nameReady}
               className={`claim-pulse w-full border border-[var(--signal)] bg-[var(--signal)] px-8 py-5 font-[family-name:var(--font-syne)] text-2xl font-bold tracking-[0.18em] text-[var(--void)] transition enabled:hover:brightness-110 enabled:active:scale-[0.98] disabled:cursor-not-allowed disabled:border-[var(--line)] disabled:bg-transparent disabled:text-[var(--ash)] disabled:shadow-none disabled:opacity-60`}
             >
-              {forever ? "STEAL" : "CLAIM"}
+              CLAIM
             </button>
 
             {notice ? (

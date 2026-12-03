@@ -32,7 +32,12 @@ export async function POST(request: NextRequest) {
   const leaderboard = await getLeaderboard();
 
   if (!result.ok) {
-    const status = result.reason === "rate_limited" ? 429 : 409;
+    const status =
+      result.reason === "rate_limited"
+        ? 429
+        : result.reason === "name_required"
+          ? 400
+          : 409;
     return NextResponse.json(
       {
         ok: false,
