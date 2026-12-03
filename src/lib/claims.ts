@@ -8,6 +8,7 @@ type ClaimRow = {
   holder_name: string | null;
   claimed_at: string | Date | null;
   expires_at: string | Date | null;
+  is_permanent: boolean | null;
 };
 
 export type ClaimSnapshot = {
@@ -16,6 +17,7 @@ export type ClaimSnapshot = {
   claimedAt: string | null;
   expiresAt: string | null;
   remainingMs: number;
+  permanent: boolean;
 };
 
 export type LeaderboardEntry = {
@@ -24,6 +26,7 @@ export type LeaderboardEntry = {
   totalHoldMs: number;
   claims: number;
   lastClaimedAt: string;
+  forever: boolean;
 };
 
 function toIso(value: string | Date | null | undefined): string | null {
@@ -51,10 +54,16 @@ export function sanitizeName(raw: unknown): string {
 
 async function readState(): Promise<ClaimRow> {
   const rows = await sql<ClaimRow>(
-    `select holder_name, claimed_at, expires_at from claim_state where id = 1`,
+    `select holder_name, claimed_at, expires_at, is_permanent
+     from claim_state where id = 1`,
   );
   return (
-    rows[0] ?? { holder_name: null, claimed_at: null, expires_at: null }
+    rows[0] ?? {
+      holder_name: null,
+      claimed_at: null,
+      expires_at: null,
+      is_permanent: false,
+    }
   );
 }
 
@@ -72,16 +81,62 @@ async function recordHold(row: ClaimRow, endedAtMs: number): Promise<void> {
 async function clearClaim(): Promise<void> {
   await sql(
     `update claim_state
-     set holder_name = null, claimed_at = null, expires_at = null
+     set holder_name = null,
+         claimed_at = null,
+         expires_at = null,
+         is_permanent = false
      where id = 1`,
   );
 }
 
-/** Finalize expired claims into the leaderboard, then return live snapshot. */
+function snapshotFromRow(row: ClaimRow, now: number): ClaimSnapshot | null {
+  if (!row.holder_name) return null;
+
+  if (row.is_permanent) {
+    const claimedMs = toMs(row.claimed_at) ?? now;
+    return {
+      status: "claimed",
+      holder: row.holder_name,
+      claimedAt: toIso(row.claimed_at),
+      expiresAt: null,
+      remainingMs: Math.max(0, now - claimedMs),
+      permanent: true,
+    };
+  }
+
+  const expiresMs = toMs(row.expires_at);
+  if (expiresMs != null && expiresMs > now) {
+    return {
+      status: "claimed",
+      holder: row.holder_name,
+      claimedAt: toIso(row.claimed_at),
+      expiresAt: toIso(row.expires_at),
+      remainingMs: expiresMs - now,
+      permanent: false,
+    };
+  }
+
+  return null;
+}
+
+/** Finalize expired (non-permanent) claims into the leaderboard, then return live snapshot. */
 export async function getSnapshot(now = Date.now()): Promise<ClaimSnapshot> {
   const row = await readState();
-  const expiresMs = toMs(row.expires_at);
 
+  if (row.holder_name && row.is_permanent) {
+    return (
+      snapshotFromRow(row, now) ?? {
+        status: "unclaimed",
+        holder: null,
+        claimedAt: null,
+        expiresAt: null,
+        remainingMs: 0,
+        permanent: false,
+      }
+    );
+  }
+
+  const expiresMs = toMs(row.expires_at);
   if (row.holder_name && expiresMs != null && expiresMs <= now) {
     await recordHold(row, expiresMs);
     await clearClaim();
@@ -91,18 +146,12 @@ export async function getSnapshot(now = Date.now()): Promise<ClaimSnapshot> {
       claimedAt: null,
       expiresAt: null,
       remainingMs: 0,
+      permanent: false,
     };
   }
 
-  if (row.holder_name && expiresMs != null && expiresMs > now) {
-    return {
-      status: "claimed",
-      holder: row.holder_name,
-      claimedAt: toIso(row.claimed_at),
-      expiresAt: toIso(row.expires_at),
-      remainingMs: expiresMs - now,
-    };
-  }
+  const live = snapshotFromRow(row, now);
+  if (live) return live;
 
   return {
     status: "unclaimed",
@@ -110,45 +159,58 @@ export async function getSnapshot(now = Date.now()): Promise<ClaimSnapshot> {
     claimedAt: null,
     expiresAt: null,
     remainingMs: 0,
+    permanent: false,
   };
 }
 
+/**
+ * Claim absolute nothing forever under a name.
+ * First successful claim locks the void globally; later claims fail.
+ */
 export async function claimNothing(
   rawName: unknown,
   now = Date.now(),
-): Promise<{ ok: true; snapshot: ClaimSnapshot } | { ok: false; reason: string; snapshot: ClaimSnapshot }> {
+): Promise<
+  | { ok: true; snapshot: ClaimSnapshot }
+  | { ok: false; reason: string; snapshot: ClaimSnapshot }
+> {
   const name = sanitizeName(rawName);
   const current = await getSnapshot(now);
   if (current.status === "claimed") {
     return {
       ok: false,
-      reason: "already_claimed",
+      reason: current.permanent ? "forever_claimed" : "already_claimed",
       snapshot: current,
     };
   }
 
   const claimedAt = new Date(now).toISOString();
-  const expiresAt = new Date(now + CLAIM_MS).toISOString();
 
-  // Optimistic exclusive claim: only succeed if still free / expired.
+  // Optimistic exclusive forever claim: only succeed if still free / expired temporary.
   const updated = await sql<ClaimRow>(
     `update claim_state
      set holder_name = $1,
          claimed_at = $2::timestamptz,
-         expires_at = $3::timestamptz
+         expires_at = null,
+         is_permanent = true
      where id = 1
+       and is_permanent = false
        and (
          holder_name is null
          or expires_at is null
-         or expires_at <= to_timestamp($4 / 1000.0)
+         or expires_at <= to_timestamp($3 / 1000.0)
        )
-     returning holder_name, claimed_at, expires_at`,
-    [name, claimedAt, expiresAt, now],
+     returning holder_name, claimed_at, expires_at, is_permanent`,
+    [name, claimedAt, now],
   );
 
   if (updated.length === 0) {
     const snapshot = await getSnapshot(now);
-    return { ok: false, reason: "already_claimed", snapshot };
+    return {
+      ok: false,
+      reason: snapshot.permanent ? "forever_claimed" : "already_claimed",
+      snapshot,
+    };
   }
 
   return {
@@ -157,14 +219,18 @@ export async function claimNothing(
       status: "claimed",
       holder: name,
       claimedAt,
-      expiresAt,
-      remainingMs: CLAIM_MS,
+      expiresAt: null,
+      remainingMs: 0,
+      permanent: true,
     },
   };
 }
 
 export async function getLeaderboard(limit = 12): Promise<LeaderboardEntry[]> {
   const safeLimit = Math.min(50, Math.max(1, Math.floor(limit)));
+  const now = Date.now();
+  const snapshot = await getSnapshot(now);
+
   const rows = await sql<{
     name: string;
     best_hold_ms: number | string;
@@ -185,13 +251,35 @@ export async function getLeaderboard(limit = 12): Promise<LeaderboardEntry[]> {
     [safeLimit],
   );
 
-  return rows.map((row) => ({
+  const historical: LeaderboardEntry[] = rows.map((row) => ({
     name: row.name,
     bestHoldMs: Number(row.best_hold_ms),
     totalHoldMs: Number(row.total_hold_ms),
     claims: Number(row.claims),
     lastClaimedAt: toIso(row.last_claimed_at) ?? new Date(0).toISOString(),
+    forever: false,
   }));
+
+  if (snapshot.permanent && snapshot.holder && snapshot.claimedAt) {
+    const foreverMs = Math.max(
+      1,
+      now - new Date(snapshot.claimedAt).getTime(),
+    );
+    const foreverEntry: LeaderboardEntry = {
+      name: snapshot.holder,
+      bestHoldMs: foreverMs,
+      totalHoldMs: foreverMs,
+      claims: 1,
+      lastClaimedAt: snapshot.claimedAt,
+      forever: true,
+    };
+    const rest = historical.filter(
+      (entry) => entry.name.toLowerCase() !== snapshot.holder!.toLowerCase(),
+    );
+    return [foreverEntry, ...rest].slice(0, safeLimit);
+  }
+
+  return historical;
 }
 
 /** Simple per-process rate limit for public write routes. */
